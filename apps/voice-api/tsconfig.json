@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./ui/*"],
+      "@airfiber/protocol": ["../../packages/protocol/src/index.ts"],
+      "@airfiber/protocol/*": ["../../packages/protocol/src/*"]
+    }
+  },
+  "include": ["src", "ui", "vite.config.ts"]
+}

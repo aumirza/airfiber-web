@@ -16,4 +16,6 @@ jobs:
       - run: bun run build
       - run: bun run typecheck
       - run: bun run test
-      - run: docker build -t airfiber-web:ci .
+      - run: docker build -f apps/sip-gateway/Dockerfile -t airfiber-sip-gateway:ci .
+      - run: docker build -f apps/web-dialer/Dockerfile -t airfiber-web-dialer:ci .
+      - run: docker build -f apps/voice-api/Dockerfile -t airfiber-voice-api:ci .

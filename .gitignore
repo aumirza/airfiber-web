@@ -2,6 +2,7 @@ node_modules/
 .output/
 .nitro/
 dist/
+dist-ui/
 .env
 .env.*
 !.env.example

@@ -9,8 +9,19 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["vite/client", "node"],
-    "paths": { "@/*": ["./src/*"] }
+    "types": ["bun", "node"],
+    "paths": {
+      "@/*": ["./apps/web-dialer/src/*"],
+      "@ui/*": ["./apps/voice-api/ui/*"],
+      "@airfiber/protocol": ["./packages/protocol/src/index.ts"],
+      "@airfiber/protocol/*": ["./packages/protocol/src/*"]
+    }
   },
-  "include": ["src", "server", "vite.config.ts", "nitro.config.ts"]
+  "include": [
+    "packages/*/src",
+    "apps/sip-gateway/src",
+    "apps/voice-api/src",
+    "examples",
+    "tests"
+  ]
 }

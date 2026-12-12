@@ -1,79 +1,92 @@
 # airfiber-web
 
-Make and answer calls on a JioFiber or AirFiber voice line from a web browser. Run airfiber-web on a Linux host on the router's local network. The browser uses its microphone and speakers. You don't need an Android device or a separate phone server.
+Make and receive calls on a JioFiber or AirFiber voice line—both from a **web browser dialer** and from **code via a Twilio-style LAN Voice & Media Streams API** (plug in ElevenLabs, OpenAI Realtime, Deepgram, Pipecat, or your own app).
 
-## What works
+## Architecture (3-Container Monorepo)
 
-We tested outgoing calls, incoming calls, and two-way browser audio on a live AirFiber line. The browser opens the microphone when you place or answer a call and releases it when the call ends. The dialer keeps the most recent 100 calls. Docker Compose stores the history in the `call-history` volume.
+Because Jio's IMS line allows **one active call at a time**, a single SIP gateway owns the Jio router connection and enforces a unified call lock across both browser tabs and programmatic API calls:
 
-## One call at a time
+1. **`sip-gateway`** (`apps/sip-gateway`, port `8087`, host network):
+   - Provisions temporary SIP credentials from the Jio router (`:8443`), runs the patched C++ PJSIP 2.17 helper (`native/sip_bridge.cpp`) with 16 kHz wideband PCM, DTMF send/receive, and instant `clear_audio` barge-in.
+   - Enforces the global single-call lock (`ownerKind: "browser" | "api"`).
+2. **`web-dialer`** (`apps/web-dialer`, port `8088`):
+   - React + Nitro browser softphone with WebRTC audio (`@roamhq/wrtc` in Node 22).
+   - Locks with a full-screen overlay whenever another tab **or** an API call is using the line.
+3. **`voice-api`** (`apps/voice-api`, port `8089`, slim Bun-only image):
+   - Twilio-style REST API (`/v1/line`, `/v1/calls`, `/v1/calls/:id/{hangup,dtmf,update,recording}`), fail-fast `409 Line Busy` when any browser or API call is active, inbound webhooks (`INBOUND_WEBHOOK_URL`), JSON call actions (`stream`, `play`, `gather`, `dtmf`, `pause`, `ring_browser`, `transfer_browser`, `reject`, `hangup`), and bidirectional Twilio-compatible Media Stream WebSockets (`pcm_16000` and `mulaw_8000`).
+   - Persists call logs in SQLite (`bun:sqlite`) and optional stereo WAV recordings.
 
-Parallel calling isn't supported. In our two-phone test, the first call dropped while the second was connecting. The second call ended with SIP `480 Temporarily Unavailable` before it could play its test audio. We did not verify simultaneous audio on both calls. The SIP helper now allows one call at a time.
+Shared protocol types, phone validation, and PCM/µ-law/WAV codecs live in `packages/protocol`.
 
-The browser tab that places or answers a call controls it. Other tabs and devices show a full-screen message until the call ends or the owner leaves. If the call is still connected after the owner closes the tab, select **Join call audio** to resume it from another tab.
-
-## Set up the web phone
-
-On the Linux host, copy the example configuration:
+## Quick Start (Docker Compose)
 
 ```sh
 cp .env.example .env
-```
-
-Set these values in `.env`:
-
-| Variable | What to set |
-| --- | --- |
-| `ROUTER_HOST` | The Jio router's local address. |
-| `PUBLIC_IP` | The Linux host's local address. The router uses it for call audio. |
-| `DEVICE_NAME` | The name to use when requesting SIP credentials from the router. |
-| `AUTO_ANSWER` | Keep this `false` to answer calls yourself. Set it to `true` to answer automatically, then click **Join call audio** in the browser to talk. |
-
-Start the service:
-
-```sh
+# Set ROUTER_HOST, PUBLIC_IP, DEVICE_NAME, GATEWAY_SECRET, and optional INBOUND_WEBHOOK_URL
 docker compose up --build -d
 docker compose ps
 ```
 
-The container uses host networking and listens on port `8088`. It registers with the router at startup, even if no browser is open. When the line is ready, type a number and press **Enter** or select **Call**. For landlines, include the full area code, starting with `0` for domestic dialing. `/api/health` reports the registration state as `sipReady`.
+- Browser dialer: `http://<PUBLIC_IP>:8088` (or `https://<PUBLIC_IP>:8443` with `docker compose --profile https up -d caddy`)
+- Transactional Voice API: `http://<PUBLIC_IP>:8089/v1/line`
 
-The dialer has no login. Keep it on a trusted local network. Use HTTPS or localhost for microphone access. The router issues temporary SIP credentials. The server keeps them in memory and never sends them to the browser.
+## Voice API Overview (LAN)
 
-### Local HTTPS
-
-Use an existing HTTPS reverse proxy or start the included Caddy service. Caddy listens on the address in `PUBLIC_IP` on port `8443`:
-
+### Check Line Status
 ```sh
-docker compose up -d caddy
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./airfiber-root.crt
+curl http://127.0.0.1:8089/v1/line
 ```
 
-Install and trust `airfiber-root.crt` on each device that will use the dialer. Open `https://<PUBLIC_IP>:8443` and grant microphone access when prompted. Keep the `caddy-data` volume so devices don't have to trust a new certificate authority after a container replacement.
-
-### If the line goes offline
-
-The dialer shows the last registration error and when it will retry. PJSIP retries brief connection failures. If registration stays down, the app waits for the line to go idle and restarts the SIP helper with fresh router credentials. The pause between provisioning attempts starts at 5 seconds and can grow to 5 minutes. When the router refuses the connection on its provisioning port `8443`, the pause is capped at 30 seconds.
-
-To see registration and retry events, run:
-
+### Place an Outbound Call (Fail-Fast `409 Line Busy`)
 ```sh
-docker compose logs --timestamps webphone
+curl -X POST http://127.0.0.1:8089/v1/calls \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-42' \
+  -d '{
+    "to": "+919876543210",
+    "statusCallbackUrl": "http://192.168.29.50:3000/status",
+    "actions": [
+      { "action": "stream", "url": "ws://192.168.29.50:3000/stream", "encoding": "pcm_16000" }
+    ]
+  }'
+```
+Returns `201 Created` when dialing, or `409 Conflict` (`{ "code": "LINE_BUSY", "ownerKind": "browser" | "api" }`) if a call is already active.
+
+### Using the Official Twilio SDK Drop-In
+
+`voice-api` also implements Twilio's `/2010-04-01/Accounts/:accountSid/Calls.json` REST endpoints, Basic Auth (`AccountSid:API_TOKEN`), **TwiML XML** (`<Connect><Stream>`, `<Play>`, `<Gather>`, `<Pause>`, `<Reject>`, `<Hangup>`), and Twilio's Media Streams WebSocket protocol (`mulaw_8000` default for `<Stream>`, or `encoding="pcm_16000"`).
+
+Pass a tiny `httpClient` rewrite to point `twilio-node` or `twilio-python` at your LAN host (see [`examples/twilio-node-client.ts`](./examples/twilio-node-client.ts) and [`examples/twilio-python-client.py`](./examples/twilio-python-client.py)):
+
+```ts
+import twilio from 'twilio'
+import { LocalTwilioHttpClient } from './examples/twilio-node-client'
+
+const client = twilio('AC_LOCAL', process.env.API_TOKEN || 'local', {
+  httpClient: new LocalTwilioHttpClient('http://192.168.29.100:8089'),
+})
+
+const call = await client.calls.create({
+  to: '+919876543210',
+  from: '+911234567890',
+  twiml: '<Response><Connect><Stream url="ws://192.168.29.100:3000/stream" /></Connect></Response>',
+})
 ```
 
-## How it works
+### Handle Incoming Calls via Webhook
+Set `INBOUND_WEBHOOK_URL=http://192.168.29.50:3000/inbound`. On incoming PSTN calls, `voice-api` POSTs `{ event: "call.incoming", callId, from, to, direction }` (or Twilio form-encoded `CallSid`/`From`/`To` when `INBOUND_WEBHOOK_FORMAT=twilio`) and automatically accepts **either** JSON actions **or** TwiML XML (`<Response><Connect><Stream .../></Connect></Response>`).
 
-Nitro runs on Bun and serves the React dialer. A Node.js worker exchanges browser audio over WebRTC. The C++ helper uses PJSIP for call setup over TLS and handles the AMR audio used by the voice line. The server passes raw audio between the two processes.
+See [`examples/echo-stream-server.ts`](./examples/echo-stream-server.ts) for a minimal runnable webhook + bidirectional Media Stream server.
 
-## Develop locally
+## Develop Locally
 
 ```sh
 bun install --frozen-lockfile
-bun run dev
+bun run build
+bun run typecheck
+bun test
 ```
 
-You can work on the dialer without a Jio router. To place calls, you need the native SIP helper and a registered line. GitHub Actions runs the type checker and tests and builds the app and Docker image.
+## License and Attribution
 
-## License and attribution
-
-airfiber-web uses the GPL-2.0-or-later license. The SIP implementation draws on the [jf-landline project](https://github.com/arnab8820/jf-landline) and an earlier local prototype. This repository does not include their source code. [PJSIP](https://www.pjsip.org/licensing.htm) is available under GPL-2.0-or-later or a commercial license. airfiber-web is not affiliated with Reliance Jio.
+`airfiber-web` uses the GPL-2.0-or-later license. The SIP implementation draws on the [jf-landline project](https://github.com/arnab8820/jf-landline) and PJSIP (GPL-2.0-or-later). Not affiliated with Reliance Jio.

@@ -1,0 +1,14 @@
+{
+  "name": "@airfiber/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./phone": "./src/phone.ts",
+    "./call": "./src/call.ts",
+    "./gateway": "./src/gateway.ts",
+    "./api": "./src/api.ts",
+    "./pcm": "./src/pcm.ts"
+  }
+}

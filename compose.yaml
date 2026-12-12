@@ -1,13 +1,53 @@
 services:
-  webphone:
-    build: .
+  sip-gateway:
+    build:
+      context: .
+      dockerfile: apps/sip-gateway/Dockerfile
     env_file:
       - path: .env
         required: false
+    environment:
+      GATEWAY_HOST: 127.0.0.1
+      GATEWAY_PORT: 8087
     network_mode: host
     restart: unless-stopped
     volumes:
       - call-history:/app/data
+
+  web-dialer:
+    build:
+      context: .
+      dockerfile: apps/web-dialer/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8088
+      GATEWAY_URL: http://127.0.0.1:8087
+    network_mode: host
+    depends_on:
+      - sip-gateway
+    restart: unless-stopped
+
+  voice-api:
+    build:
+      context: .
+      dockerfile: apps/voice-api/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      VOICE_API_HOST: 0.0.0.0
+      VOICE_API_PORT: 8089
+      GATEWAY_URL: http://127.0.0.1:8087
+    network_mode: host
+    depends_on:
+      - sip-gateway
+    restart: unless-stopped
+    volumes:
+      - voice-api-data:/app/data
+
   caddy:
     image: caddy:2-alpine
     profiles: [https]
@@ -22,5 +62,6 @@ services:
 
 volumes:
   call-history:
+  voice-api-data:
   caddy-data:
   caddy-config:
