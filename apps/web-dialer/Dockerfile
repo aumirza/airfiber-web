@@ -21,9 +21,9 @@ COPY apps/web-dialer/package.json apps/web-dialer/
 COPY apps/voice-api/package.json apps/voice-api/
 RUN bun install --frozen-lockfile --production
 COPY --from=build /app/apps/web-dialer/.output ./apps/web-dialer/.output
-COPY --from=build /app/apps/web-dialer/server/rtc-worker.cjs /app/rtc-worker.cjs
+COPY --from=build /app/apps/web-dialer/server/rtc-worker.cjs /app/apps/web-dialer/rtc-worker.cjs
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
-ENV HOST=0.0.0.0 PORT=8088 RTC_WORKER_PATH=/app/rtc-worker.cjs GATEWAY_URL=http://127.0.0.1:8087
+ENV HOST=0.0.0.0 PORT=8088 RTC_WORKER_PATH=/app/apps/web-dialer/rtc-worker.cjs GATEWAY_URL=http://127.0.0.1:8087
 EXPOSE 8088
 USER bun
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

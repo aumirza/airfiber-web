@@ -311,6 +311,7 @@ void State::start(const json& init) {
   endpoint.libInit(config);
   TransportConfig transport;
   transport.port = 0;
+  transport.publicAddress = publicIp;
   transport.tlsConfig.verifyServer = false;
   transport.tlsConfig.verifyClient = false;
   endpoint.transportCreate(PJSIP_TRANSPORT_TLS, transport);
@@ -385,7 +386,6 @@ void State::registerAccount() {
   cfg.natConfig.mediaStunUse = PJSUA_STUN_USE_DISABLED;
   cfg.natConfig.sipStunUse = PJSUA_STUN_USE_DISABLED;
   cfg.mediaConfig.transportConfig.publicAddress = publicIp;
-  cfg.mediaConfig.transportConfig.boundAddress = publicIp;
   cfg.mediaConfig.transportConfig.port = 52000;
   cfg.mediaConfig.transportConfig.portRange = 200;
   cfg.mediaConfig.streamKaEnabled = true;
